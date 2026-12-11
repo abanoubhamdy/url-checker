@@ -1,5 +1,6 @@
 """The part of the tool that does the work: loading URLs and checking them."""
 
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -52,3 +53,44 @@ def check_url(url: str, timeout: float = 10.0) -> CheckResult:
     except ValueError as error:
         # Not a URL we can request at all, for example "htp://example.com".
         return CheckResult(url, False, None, 0, str(error))
+
+
+def parse_lines(lines) -> list[str]:
+    """Turn lines of text into a clean list of URLs.
+
+    Blank lines and comments are dropped, and so are repeats, so the same
+    URL is never checked twice in one run.
+    """
+    urls: list[str] = []
+    for line in lines:
+        url = line.strip()
+        if not url or url.startswith("#") or url in urls:
+            continue
+        urls.append(url)
+    return urls
+
+
+def load_urls(source: str) -> list[str]:
+    """Read the URLs from a file, or from stdin when source is '-'."""
+    if source == "-":
+        urls = parse_lines(sys.stdin)
+    else:
+        with open(source, encoding="utf-8") as handle:
+            urls = parse_lines(handle)
+
+    if not urls:
+        raise ValueError(f"no URLs found in {source}")
+    return urls
+
+
+def check_many(urls: list[str], timeout: float = 10.0, workers: int = 8) -> list[CheckResult]:
+    """Check several URLs at the same time.
+
+    The results come back in the same order as the input, so the output is
+    stable even though the requests finish in whatever order they finish.
+    """
+    if not urls:
+        return []
+
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(urls)))) as pool:
+        return list(pool.map(lambda url: check_url(url, timeout=timeout), urls))
